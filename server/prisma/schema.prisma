@@ -32,12 +32,13 @@ model Category {
 }
 
 model MenuItem {
-  id         Int      @id @default(autoincrement())
+  id         Int         @id @default(autoincrement())
   name       String
-  price      Int      // store Ksh as whole numbers
+  price      Int
   imageUrl   String?
+  active     Boolean     @default(true)
   categoryId Int
-  category   Category @relation(fields: [categoryId], references: [id])
+  category   Category    @relation(fields: [categoryId], references: [id])
   orderItems OrderItem[]
   recipes    Recipe[]
 }

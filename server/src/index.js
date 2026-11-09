@@ -16,6 +16,7 @@ app.use('/api/menu', require('./routes/menu'));
 app.use('/api/orders', require('./routes/orders'));
 app.use('/api/inventory', require('./routes/inventory'));
 app.use('/api/reports', require('./routes/reports'));
+app.use('/api/menu-admin', require('./routes/menuAdmin'));
 
 // Unknown API routes and errors always answer with JSON
 app.use('/api', (req, res) => res.status(404).json({ error: 'Route not found' }));

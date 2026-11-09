@@ -4,6 +4,7 @@ import Login from './pages/Login';
 import Cashier from './pages/Cashier';
 import Orders from './pages/Orders';
 import Receipt from './pages/Receipt';
+import MenuManagement from './pages/MenuManagement';
 import Inventory from './pages/Inventory';
 import Manager from './pages/Manager';
 
@@ -39,6 +40,14 @@ export default function App() {
         element={
           <ProtectedRoute>
             <Receipt />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/menu"
+        element={
+          <ProtectedRoute role="MANAGER">
+            <MenuManagement />
           </ProtectedRoute>
         }
       />

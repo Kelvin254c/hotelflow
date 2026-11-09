@@ -9,6 +9,7 @@ export default function Sidebar() {
     { to: '/orders', label: 'Orders' },
   ];
   if (user.role === 'MANAGER') {
+    links.push({ to: '/menu', label: 'Menu' });
     links.push({ to: '/inventory', label: 'Inventory' });
     links.push({ to: '/manager', label: 'Reports' });
   }

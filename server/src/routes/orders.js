@@ -89,7 +89,9 @@ router.post('/', verifyToken, async (req, res) => {
 
   try {
     const ids = items.map((i) => i.menuItemId);
-    const menuItems = await prisma.menuItem.findMany({ where: { id: { in: ids } } });
+    const menuItems = await prisma.menuItem.findMany({
+      where: { id: { in: ids }, active: true },
+    });
 
     const lines = [];
     for (const i of items) {

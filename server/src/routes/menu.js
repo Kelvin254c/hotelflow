@@ -7,7 +7,7 @@ const router = express.Router();
 router.get('/', verifyToken, async (req, res) => {
   const [categories, items, recipes] = await Promise.all([
     prisma.category.findMany({ orderBy: { id: 'asc' } }),
-    prisma.menuItem.findMany({ orderBy: { id: 'asc' } }),
+    prisma.menuItem.findMany({ where: { active: true }, orderBy: { id: 'asc' } }),
     prisma.recipe.findMany({ include: { ingredient: true } }),
   ]);
 
