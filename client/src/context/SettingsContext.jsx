@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 import { useAuth } from './AuthContext';
 import { apiFetch } from '../api';
 
-const DEFAULTS = { businessName: 'Hotelflow', taxRate: 8 };
+const DEFAULTS = { businessName: 'Hotelflow', taxRate: 8, mpesaMode: 'manual' };
 const SettingsContext = createContext({ settings: DEFAULTS, reload: () => {} });
 
 export function SettingsProvider({ children }) {

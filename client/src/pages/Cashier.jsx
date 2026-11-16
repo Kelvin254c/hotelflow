@@ -3,9 +3,8 @@ import { createPortal } from 'react-dom';
 import Sidebar from '../components/Sidebar';
 import ReceiptView from '../components/ReceiptView';
 import { useAuth } from '../context/AuthContext';
-import { apiFetch } from '../api';
 import { useSettings } from '../context/SettingsContext';
-
+import { apiFetch } from '../api';
 
 const PAY_METHODS = [
   { value: 'MPESA', label: 'Mpesa' },
@@ -14,6 +13,15 @@ const PAY_METHODS = [
 ];
 
 const ksh = (n) => `Ksh ${Number(n).toLocaleString()}`;
+
+// Same rules as the server: 07XX, 01XX, +2547XX and 2547XX numbers are accepted
+function normalizePhone(input) {
+  let p = String(input || '').replace(/[\s\-()]/g, '');
+  if (p.startsWith('+')) p = p.slice(1);
+  if (/^0[17]\d{8}$/.test(p)) p = `254${p.slice(1)}`;
+  else if (/^[17]\d{8}$/.test(p)) p = `254${p}`;
+  return /^254[17]\d{8}$/.test(p) ? p : null;
+}
 
 function ItemImage({ item }) {
   const [broken, setBroken] = useState(false);
@@ -45,11 +53,23 @@ export default function Cashier() {
   const [cart, setCart] = useState([]);
   const [payMethod, setPayMethod] = useState('MPESA');
   const [received, setReceived] = useState('');
+  const [phone, setPhone] = useState('');
   const [status, setStatus] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Mandatory receipt: the order whose receipt must be handled before moving on.
-  // It is kept in sessionStorage so a page refresh brings the pop-up back.
+  // M-Pesa payment waiting for the customer. Kept in sessionStorage so a refresh resumes it.
+  const [payment, setPayment] = useState(() => {
+    try {
+      const id = Number(sessionStorage.getItem('pendingPayment'));
+      return id ? { orderId: id, phase: 'waiting' } : null;
+    } catch {
+      return null;
+    }
+  });
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState('');
+
+  // Mandatory receipt: must be handled before the next order. Also survives a refresh.
   const [receiptId, setReceiptId] = useState(() => {
     try {
       return Number(sessionStorage.getItem('pendingReceipt')) || null;
@@ -61,6 +81,10 @@ export default function Cashier() {
   const [receiptError, setReceiptError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
   const [printed, setPrinted] = useState(false);
+
+  const stk = settings.mpesaMode === 'stk';
+  const needsPhone = payMethod === 'MPESA' && stk;
+  const phoneOk = normalizePhone(phone) !== null;
 
   async function loadMenu() {
     try {
@@ -75,6 +99,90 @@ export default function Cashier() {
   useEffect(() => {
     loadMenu();
   }, []);
+
+  // The order is paid: clear the cart and open the mandatory receipt
+  function completeOrder(orderId, text) {
+    setCart([]);
+    setReceived('');
+    setPhone('');
+    setPayment(null);
+    try {
+      sessionStorage.removeItem('pendingPayment');
+      sessionStorage.setItem('pendingReceipt', String(orderId));
+    } catch {
+      // ignore
+    }
+    setStatus({ type: 'success', text });
+    setReceiptId(orderId);
+  }
+
+  // While waiting for the customer, check the payment every 3 seconds
+  const waitingId = payment && payment.phase === 'waiting' ? payment.orderId : null;
+
+  useEffect(() => {
+    if (!waitingId) return;
+    let stopped = false;
+
+    async function check() {
+      try {
+        const r = await apiFetch(`/api/orders/${waitingId}/payment`);
+        if (stopped) return;
+
+        if (r.status === 'COMPLETED') {
+          stopped = true;
+          completeOrder(
+            waitingId,
+            `Order #${waitingId} paid with M-Pesa${r.mpesaReceipt ? ` (${r.mpesaReceipt})` : ''}`
+          );
+        } else if (r.status === 'CANCELLED') {
+          stopped = true;
+          try {
+            sessionStorage.removeItem('pendingPayment');
+          } catch {
+            // ignore
+          }
+          setPayment({
+            orderId: waitingId,
+            phase: 'failed',
+            message: r.note || 'The payment was not completed.',
+          });
+          loadMenu(); // the stock was put back
+        }
+      } catch {
+        // network hiccup: keep trying
+      }
+    }
+
+    check();
+    const timer = setInterval(check, 3000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [waitingId]);
+
+  async function cancelPayment() {
+    if (!window.confirm('Cancel this payment request? Only do this if the customer has NOT paid.')) {
+      return;
+    }
+    setCancelling(true);
+    setCancelError('');
+    try {
+      await apiFetch(`/api/orders/${payment.orderId}/cancel`, { method: 'POST' });
+      try {
+        sessionStorage.removeItem('pendingPayment');
+      } catch {
+        // ignore
+      }
+      setStatus({ type: 'error', text: `Order #${payment.orderId} was cancelled.` });
+      setPayment(null);
+      loadMenu();
+    } catch (e) {
+      setCancelError(e.message);
+    } finally {
+      setCancelling(false);
+    }
+  }
 
   // Load the full order for the receipt
   useEffect(() => {
@@ -181,23 +289,22 @@ export default function Cashier() {
         body: JSON.stringify({
           payMethod,
           amountReceived: payMethod === 'CASH' ? receivedNum : undefined,
+          phone: needsPhone ? phone : undefined,
           items: cart.map((l) => ({ menuItemId: l.item.id, quantity: l.quantity })),
         }),
       });
-      setCart([]);
-      setReceived('');
-      setStatus({
-        type: 'success',
-        text: `Order #${order.id} saved. Total ${ksh(order.total)}`,
-      });
 
-      // The receipt step is mandatory: remember it and open the pop-up
-      try {
-        sessionStorage.setItem('pendingReceipt', String(order.id));
-      } catch {
-        // ignore
+      if (order.status === 'PENDING') {
+        // M-Pesa: wait for the customer to enter their PIN
+        try {
+          sessionStorage.setItem('pendingPayment', String(order.id));
+        } catch {
+          // ignore
+        }
+        setPayment({ orderId: order.id, phase: 'waiting', amount: order.total });
+      } else {
+        completeOrder(order.id, `Order #${order.id} saved. Total ${ksh(order.total)}`);
       }
-      setReceiptId(order.id);
     } catch (e) {
       setStatus({ type: 'error', text: e.message });
     } finally {
@@ -205,6 +312,9 @@ export default function Cashier() {
       loadMenu(); // refresh what is still in stock
     }
   }
+
+  const checkoutDisabled =
+    cart.length === 0 || submitting || !cashOk || (needsPhone && !phoneOk);
 
   return (
     <div className="flex h-screen bg-gray-50 text-gray-900">
@@ -358,6 +468,25 @@ export default function Cashier() {
           ))}
         </div>
 
+        {needsPhone && (
+          <div className="mt-3">
+            <label className="text-xs font-medium text-gray-500">
+              Customer M-Pesa number
+            </label>
+            <input
+              type="tel"
+              inputMode="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="0712 345 678"
+              className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-green-600"
+            />
+            {phone !== '' && !phoneOk && (
+              <div className="mt-1 text-xs text-red-500">Enter a valid Safaricom number</div>
+            )}
+          </div>
+        )}
+
         {payMethod === 'CASH' && (
           <div className="mt-3">
             <label className="text-xs font-medium text-gray-500">Amount received (Ksh)</label>
@@ -394,12 +523,65 @@ export default function Cashier() {
 
         <button
           onClick={checkout}
-          disabled={cart.length === 0 || submitting || !cashOk}
+          disabled={checkoutDisabled}
           className="mt-3 w-full rounded-xl bg-green-600 py-3 font-semibold text-white hover:bg-green-700 disabled:opacity-50"
         >
-          {submitting ? 'Saving...' : `Checkout • ${ksh(total)}`}
+          {submitting
+            ? 'Sending...'
+            : needsPhone
+              ? `Request ${ksh(total)} via M-Pesa`
+              : `Checkout • ${ksh(total)}`}
         </button>
       </aside>
+
+      {/* Waiting for the customer's M-Pesa PIN */}
+      {payment &&
+        createPortal(
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+            <div className="w-full max-w-sm rounded-2xl bg-white p-6 text-center shadow-xl">
+              {payment.phase === 'waiting' ? (
+                <>
+                  <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-green-200 border-t-green-600" />
+                  <h2 className="mt-4 text-lg font-bold">Waiting for payment</h2>
+                  <p className="mt-2 text-sm text-gray-500">
+                    {payment.amount ? `A request for ${ksh(payment.amount)} was sent` : 'A request was sent'}{' '}
+                    to the customer's phone. Ask them to enter their M-Pesa PIN.
+                  </p>
+                  <p className="mt-1 text-xs text-gray-400">Order #{payment.orderId}</p>
+
+                  {cancelError && (
+                    <div className="mt-3 rounded-lg bg-red-50 p-2 text-sm text-red-600">
+                      {cancelError}
+                    </div>
+                  )}
+
+                  <button
+                    onClick={cancelPayment}
+                    disabled={cancelling}
+                    className="mt-5 rounded-lg border border-red-200 px-4 py-2 text-sm font-semibold text-red-600 hover:bg-red-50 disabled:opacity-60"
+                  >
+                    {cancelling ? 'Cancelling...' : 'Cancel payment'}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <h2 className="text-lg font-bold text-red-600">Payment not completed</h2>
+                  <p className="mt-2 text-sm text-gray-600">{payment.message}</p>
+                  <p className="mt-1 text-xs text-gray-400">
+                    Order #{payment.orderId} was cancelled. Your cart is still here.
+                  </p>
+                  <button
+                    onClick={() => setPayment(null)}
+                    className="mt-5 rounded-lg bg-green-600 px-4 py-2 text-sm font-semibold text-white hover:bg-green-700"
+                  >
+                    Back to order
+                  </button>
+                </>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Mandatory receipt pop-up: no close button, no click-outside, no Esc */}
       {receiptId &&

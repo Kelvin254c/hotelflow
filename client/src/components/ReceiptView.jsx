@@ -1,15 +1,26 @@
 import { useSettings } from '../context/SettingsContext';
+
 const ksh = (n) => `Ksh ${Number(n).toLocaleString()}`;
 const PAY_LABEL = { MPESA: 'Mpesa', CASH: 'Cash', OTHER: 'Other' };
 
 export default function ReceiptView({ order }) {
   const { settings } = useSettings();
+  const phone = order.mpesaPhone
+    ? `+${order.mpesaPhone.slice(0, 4)}•••••${order.mpesaPhone.slice(-3)}`
+    : null;
+
   return (
     <div id="receipt" className="mx-auto max-w-sm rounded-xl bg-white p-6 text-sm shadow-sm">
       <div className="text-center">
         <div className="text-xl font-bold">{settings.businessName}</div>
         <div className="text-xs text-gray-500">Kenyan Restaurant POS</div>
       </div>
+
+      {order.status !== 'COMPLETED' && (
+        <div className="mt-3 rounded border border-red-300 bg-red-50 p-2 text-center text-xs font-bold text-red-600">
+          {order.status === 'PENDING' ? 'PAYMENT PENDING' : 'CANCELLED - NOT PAID'}
+        </div>
+      )}
 
       <div className="mt-4 space-y-0.5 text-xs text-gray-500">
         <div>Receipt for order #{order.id}</div>
@@ -49,6 +60,18 @@ export default function ReceiptView({ order }) {
           <span>Paid by</span>
           <span>{PAY_LABEL[order.payMethod] || order.payMethod}</span>
         </div>
+        {order.mpesaReceipt && (
+          <div className="flex justify-between">
+            <span>M-Pesa code</span>
+            <span>{order.mpesaReceipt}</span>
+          </div>
+        )}
+        {phone && (
+          <div className="flex justify-between">
+            <span>Phone</span>
+            <span>{phone}</span>
+          </div>
+        )}
         {order.amountReceived != null && (
           <>
             <div className="flex justify-between">

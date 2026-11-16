@@ -31,7 +31,7 @@ router.get('/', async (req, res) => {
       _count: true,
     }),
     prisma.ingredient.findMany(),
-    prisma.order.findMany({ orderBy: { createdAt: 'desc' }, take: 5 }),
+    prisma.order.findMany({ where: { status: 'COMPLETED' }, orderBy: { createdAt: 'desc' }, take: 5 }),
   ]);
 
   // Totals

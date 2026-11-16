@@ -2,12 +2,13 @@ const express = require('express');
 const prisma = require('../db');
 const { verifyToken, requireRole } = require('../middleware/auth');
 const { getSettings } = require('../settings');
+const mpesa = require('../mpesa');
 
 const router = express.Router();
 
 // Everyone who is logged in can read the settings (the cashier needs the tax rate)
 router.get('/', verifyToken, async (req, res) => {
-  res.json(await getSettings());
+  res.json({ ...(await getSettings()), mpesaMode: mpesa.mode() });
 });
 
 // Only managers can change them

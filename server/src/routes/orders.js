@@ -1,18 +1,23 @@
 const express = require('express');
 const prisma = require('../db');
-const { getSettings } = require('../settings');
 const { verifyToken } = require('../middleware/auth');
+const { getSettings } = require('../settings');
+const { computeNeeds, deductStock, StockError } = require('../stock');
+const mpesa = require('../mpesa');
+const { markFailed, reconcile } = require('../payments');
 
 const router = express.Router();
 
-const BLOCK_WHEN_SHORT = true; // true = refuse the sale if an ingredient is short
-const TOLERANCE = 0.0005;
 const PAGE_SIZE = 15;
 const PAY_METHODS = ['MPESA', 'CASH', 'OTHER'];
 
-const round = (n) => Math.round(n * 10000) / 10000;
+const parseId = (v) => {
+  const n = Number(v);
+  return Number.isInteger(n) && n > 0 && n <= 2147483647 ? n : null;
+};
 
-class StockError extends Error {}
+// Managers see every order, cashiers only their own
+const canSee = (user, order) => user.role === 'MANAGER' || order.cashierId === user.id;
 
 // ---------- List orders (history) ----------
 router.get('/', verifyToken, async (req, res) => {
@@ -55,12 +60,50 @@ router.get('/', verifyToken, async (req, res) => {
   res.json({ orders, total, page, pages: Math.max(1, Math.ceil(total / PAGE_SIZE)) });
 });
 
-// ---------- One order (for the receipt) ----------
-router.get('/:id', verifyToken, async (req, res) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id < 1 || id > 2147483647) {
+// ---------- Payment status (the cashier screen checks this while waiting) ----------
+router.get('/:id/payment', verifyToken, async (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return res.status(404).json({ error: 'Order not found' });
+
+  let order = await prisma.order.findUnique({ where: { id } });
+  if (!order || !canSee(req.user, order)) {
     return res.status(404).json({ error: 'Order not found' });
   }
+
+  // Give the callback a head start, then ask Safaricom directly
+  if (order.status === 'PENDING' && Date.now() - order.createdAt.getTime() > 12000) {
+    await reconcile(order);
+    order = await prisma.order.findUnique({ where: { id } });
+  }
+
+  res.json({
+    status: order.status,
+    note: order.paymentNote,
+    mpesaReceipt: order.mpesaReceipt,
+  });
+});
+
+// ---------- Cancel an unpaid order ----------
+router.post('/:id/cancel', verifyToken, async (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return res.status(404).json({ error: 'Order not found' });
+
+  const order = await prisma.order.findUnique({ where: { id } });
+  if (!order || !canSee(req.user, order)) {
+    return res.status(404).json({ error: 'Order not found' });
+  }
+
+  const ok = await markFailed(id, 'Cancelled by cashier');
+  if (!ok) {
+    return res.status(409).json({ error: 'This order is no longer waiting for payment' });
+  }
+  res.json({ status: 'CANCELLED' });
+});
+
+// ---------- One order (for the receipt) ----------
+router.get('/:id', verifyToken, async (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return res.status(404).json({ error: 'Order not found' });
 
   const order = await prisma.order.findUnique({
     where: { id },
@@ -70,7 +113,7 @@ router.get('/:id', verifyToken, async (req, res) => {
     },
   });
 
-  if (!order || (req.user.role !== 'MANAGER' && order.cashierId !== req.user.id)) {
+  if (!order || !canSee(req.user, order)) {
     return res.status(404).json({ error: 'Order not found' });
   }
   res.json(order);
@@ -78,7 +121,7 @@ router.get('/:id', verifyToken, async (req, res) => {
 
 // ---------- Create an order ----------
 router.post('/', verifyToken, async (req, res) => {
-  const { items, payMethod, amountReceived } = req.body;
+  const { items, payMethod, amountReceived, phone } = req.body;
 
   if (!Array.isArray(items) || items.length === 0) {
     return res.status(400).json({ error: 'Order has no items' });
@@ -106,8 +149,8 @@ router.post('/', verifyToken, async (req, res) => {
       });
     }
 
-    const subtotal = lines.reduce((sum, l) => sum + l.unitPrice * l.quantity, 0);
     const { taxRate } = await getSettings();
+    const subtotal = lines.reduce((sum, l) => sum + l.unitPrice * l.quantity, 0);
     const tax = Math.round((subtotal * taxRate) / 100);
     const total = subtotal + tax;
 
@@ -120,58 +163,31 @@ router.post('/', verifyToken, async (req, res) => {
       }
     }
 
-    // Work out how much of each ingredient this order uses up
-    const recipeRows = await prisma.recipe.findMany({
-      where: { menuItemId: { in: ids } },
-      include: { ingredient: true },
-    });
-
-    const needs = {};
-    for (const line of lines) {
-      for (const r of recipeRows.filter((r) => r.menuItemId === line.menuItemId)) {
-        const need = needs[r.ingredientId] || {
-          name: r.ingredient.name,
-          unit: r.ingredient.unit,
-          amount: 0,
-        };
-        need.amount = round(need.amount + r.quantity * line.quantity);
-        needs[r.ingredientId] = need;
+    // Real M-Pesa: the customer's phone number is needed
+    const useStk = payMethod === 'MPESA' && mpesa.mode() === 'stk';
+    let mpesaPhone = null;
+    if (useStk) {
+      mpesaPhone = mpesa.normalizePhone(phone);
+      if (!mpesaPhone) {
+        return res
+          .status(400)
+          .json({ error: 'Enter a valid Safaricom number, for example 0712345678' });
       }
     }
 
     // Save the order and deduct stock together. If anything fails, nothing is saved.
+    const needs = await computeNeeds(prisma, lines);
     const order = await prisma.$transaction(async (tx) => {
-      const short = [];
-
-      for (const [id, need] of Object.entries(needs)) {
-        const result = await tx.ingredient.updateMany({
-          where: { id: Number(id), currentStock: { gte: need.amount - TOLERANCE } },
-          data: { currentStock: { decrement: need.amount } },
-        });
-
-        if (result.count === 0) {
-          short.push(`${need.name} (need ${need.amount} ${need.unit})`);
-          if (!BLOCK_WHEN_SHORT) {
-            await tx.ingredient.update({
-              where: { id: Number(id) },
-              data: { currentStock: 0 },
-            });
-          }
-        }
-      }
-
-      if (short.length > 0 && BLOCK_WHEN_SHORT) {
-        throw new StockError(`Not enough stock for: ${short.join(', ')}`);
-      }
-
+      await deductStock(tx, needs);
       return tx.order.create({
         data: {
-          status: 'COMPLETED',
+          status: useStk ? 'PENDING' : 'COMPLETED',
           subtotal,
           tax,
           total,
           payMethod,
           amountReceived: received,
+          mpesaPhone,
           cashierId: req.user.id,
           items: { create: lines },
         },
@@ -179,7 +195,27 @@ router.post('/', verifyToken, async (req, res) => {
       });
     });
 
-    res.status(201).json(order);
+    if (!useStk) return res.status(201).json(order);
+
+    // Send the payment prompt to the customer's phone
+    try {
+      const { checkoutRequestId } = await mpesa.stkPush({
+        phone: mpesaPhone,
+        amount: total,
+        orderId: order.id,
+      });
+      const updated = await prisma.order.update({
+        where: { id: order.id },
+        data: { checkoutRequestId },
+      });
+      return res.status(201).json(updated);
+    } catch (err) {
+      console.error('STK push failed:', err.message);
+      await markFailed(order.id, 'The M-Pesa request could not be sent');
+      return res
+        .status(502)
+        .json({ error: `Could not send the M-Pesa request: ${err.message}` });
+    }
   } catch (err) {
     if (err instanceof StockError) {
       return res.status(409).json({ error: err.message });

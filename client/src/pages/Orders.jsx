@@ -6,6 +6,11 @@ import { apiFetch } from '../api';
 
 const ksh = (n) => `Ksh ${Number(n).toLocaleString()}`;
 const PAY_LABEL = { MPESA: 'Mpesa', CASH: 'Cash', OTHER: 'Other' };
+const STATUS_STYLE = {
+  COMPLETED: { label: 'Completed', cls: 'bg-green-50 text-green-700' },
+  PENDING: { label: 'Awaiting payment', cls: 'bg-orange-50 text-orange-600' },
+  CANCELLED: { label: 'Cancelled', cls: 'bg-red-50 text-red-600' },
+};
 const EMPTY = { search: '', payMethod: '', from: '', to: '' };
 
 export default function Orders() {
@@ -147,9 +152,25 @@ export default function Orders() {
                     <td className="pr-3">{PAY_LABEL[o.payMethod] || o.payMethod}</td>
                     <td className="pr-3 font-medium">{ksh(o.total)}</td>
                     <td className="pr-3">
-                      <span className="rounded-full bg-green-50 px-2.5 py-1 text-xs font-medium text-green-700">
-                        {o.status === 'COMPLETED' ? 'Completed' : o.status}
-                      </span>
+                      {(() => {
+                        const s = STATUS_STYLE[o.status] || {
+                          label: o.status,
+                          cls: 'bg-gray-100 text-gray-600',
+                        };
+                        const late =
+                          o.status === 'CANCELLED' &&
+                          (o.paymentNote || '').startsWith('PAYMENT RECEIVED');
+                        return (
+                          <span
+                            title={o.paymentNote || ''}
+                            className={`rounded-full px-2.5 py-1 text-xs font-medium ${
+                              late ? 'bg-red-100 font-bold text-red-700' : s.cls
+                            }`}
+                          >
+                            {late ? 'Cancelled - PAID, refund' : s.label}
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td>
                       <Link
