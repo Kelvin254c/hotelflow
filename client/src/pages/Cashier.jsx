@@ -4,8 +4,9 @@ import Sidebar from '../components/Sidebar';
 import ReceiptView from '../components/ReceiptView';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../api';
+import { useSettings } from '../context/SettingsContext';
 
-const TAX_RATE = 0.08; // keep the same as the server
+
 const PAY_METHODS = [
   { value: 'MPESA', label: 'Mpesa' },
   { value: 'CASH', label: 'Cash' },
@@ -36,6 +37,7 @@ function ItemImage({ item }) {
 
 export default function Cashier() {
   const { user } = useAuth();
+  const { settings } = useSettings();
   const [categories, setCategories] = useState([]);
   const [items, setItems] = useState([]);
   const [activeCat, setActiveCat] = useState('all');
@@ -163,7 +165,7 @@ export default function Cashier() {
   }
 
   const subtotal = cart.reduce((s, l) => s + l.item.price * l.quantity, 0);
-  const tax = Math.round(subtotal * TAX_RATE);
+  const tax = Math.round((subtotal * settings.taxRate) / 100);
   const total = subtotal + tax;
 
   const receivedNum = Number(received);
@@ -331,7 +333,7 @@ export default function Cashier() {
             <span>{ksh(subtotal)}</span>
           </div>
           <div className="flex justify-between text-gray-500">
-            <span>Tax ({TAX_RATE * 100}%)</span>
+            <span>Tax ({settings.taxRate}%)</span>
             <span>{ksh(tax)}</span>
           </div>
           <div className="flex justify-between pt-2 text-lg font-bold">

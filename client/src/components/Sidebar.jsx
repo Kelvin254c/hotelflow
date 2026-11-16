@@ -12,7 +12,9 @@ export default function Sidebar() {
     links.push({ to: '/menu', label: 'Menu' });
     links.push({ to: '/inventory', label: 'Inventory' });
     links.push({ to: '/manager', label: 'Reports' });
+    links.push({ to: '/users', label: 'Users' });
   }
+  links.push({ to: '/settings', label: 'Settings' });
 
   return (
     <aside className="no-print hidden w-52 shrink-0 flex-col border-r border-gray-100 bg-white p-4 md:flex">

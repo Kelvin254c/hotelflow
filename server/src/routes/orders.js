@@ -1,10 +1,10 @@
 const express = require('express');
 const prisma = require('../db');
+const { getSettings } = require('../settings');
 const { verifyToken } = require('../middleware/auth');
 
 const router = express.Router();
 
-const TAX_RATE = 0.08; // change to 0.16 for Kenyan VAT (also change it in Cashier.jsx)
 const BLOCK_WHEN_SHORT = true; // true = refuse the sale if an ingredient is short
 const TOLERANCE = 0.0005;
 const PAGE_SIZE = 15;
@@ -107,7 +107,8 @@ router.post('/', verifyToken, async (req, res) => {
     }
 
     const subtotal = lines.reduce((sum, l) => sum + l.unitPrice * l.quantity, 0);
-    const tax = Math.round(subtotal * TAX_RATE);
+    const { taxRate } = await getSettings();
+    const tax = Math.round((subtotal * taxRate) / 100);
     const total = subtotal + tax;
 
     // Cash orders must be paid in full

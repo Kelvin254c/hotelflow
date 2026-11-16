@@ -13,11 +13,12 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 model User {
-  id       Int    @id @default(autoincrement())
+  id       Int     @id @default(autoincrement())
   name     String
-  email    String @unique
+  email    String  @unique
   password String
-  role     Role   @default(CASHIER)
+  role     Role    @default(CASHIER)
+  active   Boolean @default(true)
   orders   Order[]
 }
 enum Role {
@@ -87,4 +88,8 @@ model Recipe {
   ingredient   Ingredient @relation(fields: [ingredientId], references: [id], onDelete: Cascade)
 
   @@unique([menuItemId, ingredientId])
+}
+model Setting {
+  key   String @id
+  value String
 }

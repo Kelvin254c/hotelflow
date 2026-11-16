@@ -7,6 +7,8 @@ import Receipt from './pages/Receipt';
 import MenuManagement from './pages/MenuManagement';
 import Inventory from './pages/Inventory';
 import Manager from './pages/Manager';
+import Users from './pages/Users';
+import Settings from './pages/Settings';
 
 function ProtectedRoute({ children, role }) {
   const { user } = useAuth();
@@ -64,6 +66,22 @@ export default function App() {
         element={
           <ProtectedRoute role="MANAGER">
             <Manager />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/users"
+        element={
+          <ProtectedRoute role="MANAGER">
+            <Users />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/settings"
+        element={
+          <ProtectedRoute>
+            <Settings />
           </ProtectedRoute>
         }
       />

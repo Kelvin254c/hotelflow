@@ -11,6 +11,14 @@ export async function apiFetch(path, options = {}) {
     },
   });
 
+  // Token expired or the account was deactivated: back to the login page
+  if (res.status === 401 && token) {
+    localStorage.removeItem('token');
+    localStorage.removeItem('user');
+    window.location.href = '/login';
+    throw new Error('Your session has ended. Please log in again.');
+  }
+
   let data = null;
   try {
     data = await res.json();

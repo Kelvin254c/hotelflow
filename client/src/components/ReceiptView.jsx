@@ -1,11 +1,13 @@
+import { useSettings } from '../context/SettingsContext';
 const ksh = (n) => `Ksh ${Number(n).toLocaleString()}`;
 const PAY_LABEL = { MPESA: 'Mpesa', CASH: 'Cash', OTHER: 'Other' };
 
 export default function ReceiptView({ order }) {
+  const { settings } = useSettings();
   return (
     <div id="receipt" className="mx-auto max-w-sm rounded-xl bg-white p-6 text-sm shadow-sm">
       <div className="text-center">
-        <div className="text-xl font-bold">Hotelflow</div>
+        <div className="text-xl font-bold">{settings.businessName}</div>
         <div className="text-xs text-gray-500">Kenyan Restaurant POS</div>
       </div>
 

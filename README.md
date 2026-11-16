@@ -45,12 +45,6 @@ cd server
 npm install
 ```
 
-Create a file named `.env` inside the `server` folder (see `.env.example`):
-
-```
-DATABASE_URL="postgresql://postgres:YOUR_PASSWORD@localhost:5432/hotelflow"
-JWT_SECRET="any-long-random-text"
-```
 
 Replace `YOUR_PASSWORD` with your PostgreSQL password. If your password contains symbols such as `@` or `#`, they must be URL-encoded (for example `@` becomes `%40`).
 
