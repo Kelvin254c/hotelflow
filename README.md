@@ -30,7 +30,7 @@ Hotelflow is a point-of-sale system for small restaurants. Cashiers take orders,
 ### 1. Clone the project
 
 ```bash
-git clone https://github.com/<your-username>/hotelflow.git
+git clone https://github.com/Kelvin254c/hotelflow.git
 cd hotelflow
 ```
 
@@ -46,7 +46,7 @@ npm install
 ```
 
 
-Replace `YOUR_PASSWORD` with your PostgreSQL password. If your password contains symbols such as `@` or `#`, they must be URL-encoded (for example `@` becomes `%40`).
+
 
 Create the tables and add starter data:
 

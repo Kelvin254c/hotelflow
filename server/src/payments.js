@@ -20,7 +20,7 @@ async function markFailed(orderId, note) {
       where: { id: orderId, status: 'PENDING' },
       data: { status: 'CANCELLED', paymentNote: note },
     });
-    if (r.count === 1) await restoreStock(tx, orderId);
+    if (r.count === 1) await restoreStock(tx, orderId, true);
     return r.count === 1;
   });
 }

@@ -6,6 +6,9 @@ const { verifyToken } = require('../middleware/auth');
 
 const router = express.Router();
 
+// Used to keep login timing the same when the email does not exist
+const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 10);
+
 router.post('/login', async (req, res) => {
   const email = String(req.body.email || '').trim().toLowerCase();
   const password = String(req.body.password || '');
@@ -15,7 +18,9 @@ router.post('/login', async (req, res) => {
   }
 
   const user = await prisma.user.findUnique({ where: { email } });
-  const match = user ? await bcrypt.compare(password, user.password) : false;
+  // Always run a password check, so a wrong email takes as long as a wrong password
+  const passwordOk = await bcrypt.compare(password, user ? user.password : DUMMY_HASH);
+  const match = Boolean(user) && passwordOk;
   if (!match) {
     return res.status(401).json({ error: 'Invalid email or password' });
   }

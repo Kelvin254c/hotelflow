@@ -27,15 +27,28 @@ async function computeNeeds(client, lines) {
 }
 
 // Deduct stock inside a transaction. Throws StockError if anything is short,
-// which cancels the whole transaction.
-async function deductStock(tx, needs) {
+// which cancels the whole transaction. When meta ({ orderId, userId }) is given,
+// each change is also written to the stock history.
+async function deductStock(tx, needs, meta) {
   const short = [];
   for (const [id, need] of Object.entries(needs)) {
     const result = await tx.ingredient.updateMany({
       where: { id: Number(id), currentStock: { gte: need.amount - TOLERANCE } },
       data: { currentStock: { decrement: need.amount } },
     });
-    if (result.count === 0) short.push(`${need.name} (need ${need.amount} ${need.unit})`);
+    if (result.count === 0) {
+      short.push(`${need.name} (need ${need.amount} ${need.unit})`);
+    } else if (meta) {
+      await tx.stockMovement.create({
+        data: {
+          ingredientId: Number(id),
+          change: -need.amount,
+          reason: 'SALE',
+          orderId: meta.orderId,
+          userId: meta.userId,
+        },
+      });
+    }
   }
   if (short.length > 0) {
     throw new StockError(`Not enough stock for: ${short.join(', ')}`);
@@ -43,7 +56,7 @@ async function deductStock(tx, needs) {
 }
 
 // Put stock back (used when a payment fails or an order is cancelled)
-async function restoreStock(tx, orderId) {
+async function restoreStock(tx, orderId, log = false) {
   const items = await tx.orderItem.findMany({ where: { orderId } });
   const needs = await computeNeeds(tx, items);
   for (const [id, need] of Object.entries(needs)) {
@@ -51,6 +64,16 @@ async function restoreStock(tx, orderId) {
       where: { id: Number(id) },
       data: { currentStock: { increment: need.amount } },
     });
+    if (log) {
+      await tx.stockMovement.create({
+        data: {
+          ingredientId: Number(id),
+          change: need.amount,
+          reason: 'SALE_CANCELLED',
+          orderId,
+        },
+      });
+    }
   }
 }
 

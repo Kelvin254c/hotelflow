@@ -2,6 +2,7 @@ const express = require('express');
 const prisma = require('../db');
 const { verifyToken } = require('../middleware/auth');
 const { getSettings } = require('../settings');
+const { calculateTotals } = require('../money');
 const { computeNeeds, deductStock, StockError } = require('../stock');
 const mpesa = require('../mpesa');
 const { markFailed, reconcile } = require('../payments');
@@ -150,9 +151,7 @@ router.post('/', verifyToken, async (req, res) => {
     }
 
     const { taxRate } = await getSettings();
-    const subtotal = lines.reduce((sum, l) => sum + l.unitPrice * l.quantity, 0);
-    const tax = Math.round((subtotal * taxRate) / 100);
-    const total = subtotal + tax;
+    const { subtotal, tax, total } = calculateTotals(lines, taxRate);
 
     // Cash orders must be paid in full
     let received = null;
@@ -178,8 +177,7 @@ router.post('/', verifyToken, async (req, res) => {
     // Save the order and deduct stock together. If anything fails, nothing is saved.
     const needs = await computeNeeds(prisma, lines);
     const order = await prisma.$transaction(async (tx) => {
-      await deductStock(tx, needs);
-      return tx.order.create({
+      const created = await tx.order.create({
         data: {
           status: useStk ? 'PENDING' : 'COMPLETED',
           subtotal,
@@ -193,6 +191,9 @@ router.post('/', verifyToken, async (req, res) => {
         },
         include: { items: true },
       });
+      // Deduct after the order exists, so each stock change can point to it
+      await deductStock(tx, needs, { orderId: created.id, userId: req.user.id });
+      return created;
     });
 
     if (!useStk) return res.status(201).json(order);

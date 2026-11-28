@@ -50,7 +50,7 @@ export default function Orders() {
     'rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm outline-none focus:border-green-600';
 
   return (
-    <div className="flex h-screen bg-gray-50 text-gray-900">
+    <div className="flex h-screen flex-col bg-gray-50 text-gray-900 md:flex-row">
       <Sidebar />
 
       <main className="flex-1 overflow-y-auto p-6">

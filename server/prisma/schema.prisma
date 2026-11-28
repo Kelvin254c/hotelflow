@@ -20,6 +20,7 @@ model User {
   role     Role    @default(CASHIER)
   active   Boolean @default(true)
   orders   Order[]
+  movements StockMovement[]
 }
 enum Role {
   CASHIER
@@ -81,6 +82,7 @@ model Ingredient {
   minLevel     Float
   unitCost     Int
   recipes      Recipe[]
+  movements StockMovement[]
 }
 
 model Recipe {
@@ -96,4 +98,19 @@ model Recipe {
 model Setting {
   key   String @id
   value String
+}
+model StockMovement {
+  id           Int        @id @default(autoincrement())
+  ingredientId Int
+  change       Float      // + adds stock, - removes stock
+  reason       String     // OPENING, RESTOCK, WASTE, CORRECTION, SALE, SALE_CANCELLED
+  note         String?
+  orderId      Int?
+  userId       Int?
+  createdAt    DateTime   @default(now())
+  ingredient   Ingredient @relation(fields: [ingredientId], references: [id], onDelete: Cascade)
+  user         User?      @relation(fields: [userId], references: [id])
+
+  @@index([ingredientId, createdAt])
+  @@index([createdAt])
 }

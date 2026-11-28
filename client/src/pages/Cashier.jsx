@@ -56,6 +56,7 @@ export default function Cashier() {
   const [phone, setPhone] = useState('');
   const [status, setStatus] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [showOrder, setShowOrder] = useState(false);
 
   // M-Pesa payment waiting for the customer. Kept in sessionStorage so a refresh resumes it.
   const [payment, setPayment] = useState(() => {
@@ -148,8 +149,18 @@ export default function Cashier() {
           });
           loadMenu(); // the stock was put back
         }
-      } catch {
-        // network hiccup: keep trying
+      } catch (e) {
+        if (!stopped && /not found/i.test(e.message)) {
+          // Not this user's order any more (someone else logged in): drop it
+          stopped = true;
+          try {
+            sessionStorage.removeItem('pendingPayment');
+          } catch {
+            // ignore
+          }
+          setPayment(null);
+        }
+        // otherwise a network hiccup: keep trying
       }
     }
 
@@ -196,7 +207,10 @@ export default function Cashier() {
         if (!cancelled) setReceiptOrder(o);
       })
       .catch((e) => {
-        if (!cancelled) setReceiptError(e.message);
+        if (cancelled) return;
+        // Not this user's order (someone else logged in): drop the stale receipt step
+        if (/not found/i.test(e.message)) finishReceipt();
+        else setReceiptError(e.message);
       });
     return () => {
       cancelled = true;
@@ -317,7 +331,7 @@ export default function Cashier() {
     cart.length === 0 || submitting || !cashOk || (needsPhone && !phoneOk);
 
   return (
-    <div className="flex h-screen bg-gray-50 text-gray-900">
+    <div className="flex h-screen flex-col bg-gray-50 text-gray-900 md:flex-row">
       <Sidebar />
 
       {/* Main */}
@@ -355,7 +369,7 @@ export default function Cashier() {
         </div>
 
         {/* Menu grid */}
-        <div className="flex-1 overflow-y-auto p-4">
+        <div className="flex-1 overflow-y-auto p-4 pb-24 lg:pb-4">
           <h2 className="mb-4 font-semibold">Menu</h2>
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-4">
             {visible.map((item) => (
@@ -392,9 +406,21 @@ export default function Cashier() {
       </main>
 
       {/* Order panel */}
-      <aside className="flex w-80 flex-col border-l border-gray-100 bg-white p-5">
-        <h2 className="text-lg font-bold">Order Details</h2>
-        <p className="text-xs text-gray-400">{new Date().toLocaleString()}</p>
+      <aside
+        className={`${showOrder ? 'flex' : 'hidden'} fixed inset-0 z-40 w-full flex-col bg-white p-5 lg:static lg:z-auto lg:flex lg:w-80 lg:shrink-0 lg:border-l lg:border-gray-100`}
+      >
+        <div className="flex items-start justify-between">
+          <div>
+            <h2 className="text-lg font-bold">Order Details</h2>
+            <p className="text-xs text-gray-400">{new Date().toLocaleString()}</p>
+          </div>
+          <button
+            onClick={() => setShowOrder(false)}
+            className="rounded-lg border border-gray-200 px-3 py-1.5 text-sm text-gray-500 lg:hidden"
+          >
+            Back to menu
+          </button>
+        </div>
 
         <div className="mt-4 flex-1 overflow-y-auto">
           {cart.length === 0 && (
@@ -533,7 +559,18 @@ export default function Cashier() {
               : `Checkout • ${ksh(total)}`}
         </button>
       </aside>
-
+      {/* Phone and tablet: bar showing the order total */}
+      {!showOrder && (
+        <button
+          onClick={() => setShowOrder(true)}
+          className="no-print fixed inset-x-4 bottom-4 z-30 flex items-center justify-between rounded-xl bg-green-600 px-5 py-3 text-white shadow-lg lg:hidden"
+        >
+          <span className="font-semibold">
+            View order ({cart.reduce((n, l) => n + l.quantity, 0)} items)
+          </span>
+          <span className="font-bold">{ksh(total)}</span>
+        </button>
+      )}
       {/* Waiting for the customer's M-Pesa PIN */}
       {payment &&
         createPortal(
